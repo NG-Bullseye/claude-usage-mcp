@@ -1,6 +1,6 @@
 {
   "name": "claude-usage-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP server that reports Claude subscription usage (5-hour + weekly) with a forecast and a velocity recommendation, reusing the OAuth session Claude Code already stores. No API key required.",
   "type": "module",
   "bin": {

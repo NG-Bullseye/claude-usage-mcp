@@ -32,9 +32,24 @@ No arguments. Returns every available window with:
 (where you'd land at reset at the current pace), `exhaustAt` (when you'd hit
 100% if you will), and `velocityRecommendation`.
 
+A window that exists but has not started yet comes back with `idle: true`; its
+`resetsAt` and `remainingHours` are then `null`, and so is
+`velocityRecommendation` once some of it is already used (there is no running
+pace to compare against). Check `idle` before doing arithmetic on those fields;
+the CLI output and the webhook payload carry the same nulls. A window present
+in the response but malformed is listed under `unreadableWindows` instead of
+failing the whole report.
+
 ### `get_velocity`
 Argument `window`: `"5h"`, `"weekly"`, or `"weekly_opus"`. Returns just the
 velocity recommendation and forecast for that one window.
+
+Which windows exist depends on the subscription: verified Ultra accounts, for
+example, have no 5-hour window (the endpoint returns `five_hour: null`). Asking
+for a window the plan lacks is not an error — the tool answers that the window
+is not in the response and lists the ones that are. A window that exists but
+has not started yet (no reset time) is reported as idle, not forecast. Only a
+response with no window and no model-scoped limit at all is flagged as an error.
 
 ## The velocity recommendation (0–120%)
 
@@ -109,12 +124,19 @@ Payload (`Content-Type: application/json`):
   "window": "5h",
   "utilization_pct": 87,
   "threshold_pct": 80,
+  "idle": false,
   "resets_at": "2026-07-17T14:39:27.672Z",
   "remaining_hours": 3,
   "velocity_recommendation": 49,
   "message": "Claude usage (5h) at 87%, over the 80% threshold. Resets in 3h. throttle hard — ~49% of your current pace."
 }
 ```
+
+Since 0.2.0, when `idle` is `true` (the window exists but no period has
+started), `resets_at` and `remaining_hours` are `null`, and
+`velocity_recommendation` is `null` unless the window is untouched (120) or
+exhausted (0). Receivers doing arithmetic or date parsing on those fields
+should check `idle` first.
 
 The `message` field is a ready-to-post string — point `CLAUDE_USAGE_WEBHOOK_URL`
 at a Slack/Discord incoming webhook, a custom FastAPI endpoint, another MCP

@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { UsageUnavailableError } from "./errors.js";
 import { request } from "./http.js";
 import {
   ClaudeApiUsageResponse,
@@ -19,7 +20,7 @@ const OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 
 const log = (line: string) => console.error(`[client] ${line}`);
 
-export class UsageUnavailableError extends Error {}
+export { UsageUnavailableError } from "./errors.js";
 
 export class ClaudeUsageClient {
   private readonly credentialsPath: string;
@@ -202,7 +203,18 @@ export class ClaudeUsageClient {
         `Usage endpoint returned ${res.status}. It is undocumented and may have changed.`,
       );
     }
-    return JSON.parse(res.body) as ClaudeApiUsageResponse;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.body);
+    } catch {
+      throw new UsageUnavailableError("Usage endpoint returned a body that is not JSON. It may have changed.");
+    }
+    // Everything downstream indexes into this object; a `null` or array body
+    // would otherwise surface as an opaque TypeError.
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new UsageUnavailableError("Usage endpoint returned JSON that is not an object. It may have changed.");
+    }
+    return parsed as ClaudeApiUsageResponse;
   }
 
 
