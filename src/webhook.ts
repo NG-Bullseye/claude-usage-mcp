@@ -102,12 +102,18 @@ export async function maybeNotifyThreshold(report: UsageReport): Promise<void> {
         window,
         utilization_pct: forecast.utilization,
         threshold_pct: THRESHOLD_PCT,
+        // For an idle window (no period started) resets_at and remaining_hours
+        // are null, and velocity_recommendation is null unless the window is
+        // untouched (120) or exhausted (0); `idle` says why.
+        idle: forecast.idle,
         resets_at: forecast.resetsAt,
         remaining_hours: forecast.remainingHours,
         velocity_recommendation: forecast.velocityRecommendation,
         message:
           `Claude usage (${window}) at ${forecast.utilization}%, over the ${THRESHOLD_PCT}% threshold. ` +
-          `Resets in ${forecast.remainingHours}h. ${forecast.recommendation}.`,
+          // An idle forecast's recommendation already says no period is running.
+          (forecast.idle ? "" : `Resets in ${forecast.remainingHours}h. `) +
+          `${forecast.recommendation}.`,
         ...extraFields,
       }),
     );

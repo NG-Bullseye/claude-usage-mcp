@@ -13,13 +13,18 @@ export interface ClaudeCredentials {
 // One rate-limit window returned by the usage endpoint.
 export interface ClaudeUsageLimit {
   utilization: number; // 0-100 (percent of the window consumed)
-  resets_at: string;   // ISO timestamp of the next reset
+  /** ISO timestamp of the next reset; null when the window has no active period yet. */
+  resets_at: string | null;
 }
 
 export interface ClaudeApiUsageResponse {
-  five_hour?: ClaudeUsageLimit;
-  seven_day?: ClaudeUsageLimit;
-  seven_day_opus?: ClaudeUsageLimit;
+  // A window the plan does not have comes back as an explicit `null` (measured on
+  // a verified Ultra account: `five_hour: null`, `seven_day_opus: null`; every key
+  // is always sent). A missing key is treated the same as null — see
+  // buildReport. Never test with `!== undefined` alone: null passes it.
+  five_hour?: ClaudeUsageLimit | null;
+  seven_day?: ClaudeUsageLimit | null;
+  seven_day_opus?: ClaudeUsageLimit | null;
   /** Flat list of every limit, including model-scoped ones. See ClaudeLimitEntry. */
   limits?: ClaudeLimitEntry[] | null;
 }
