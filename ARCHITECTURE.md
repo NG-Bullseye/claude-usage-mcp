@@ -2,13 +2,13 @@
 
 ## Deep Modules — OAuth-Usage → Forecast → Velocity
 
-> Stand 2026-11-30 · Zeilen 17–18 geprüft gegen #6-Commit, Rest gegen bbe6866
+> Stand 2026-11-30 · geprüft gegen 18ae5ce (22:58, pma#483 W8)
 
 Der Hauptflow liest die Claude-Code-OAuth-Credentials, fragt `GET /api/oauth/usage` ab (fetch, Fallback curl), rechnet je Fenster (5h, weekly, weekly_opus) Forecast und Velocity-Empfehlung und löst optional einen Threshold-Webhook aus. Zwei Einstiege auf denselben Kern: `src/index.ts` (MCP stdio) und `src/cli.ts`. Jede Innenleben-Zelle ist datei:zeile und muss per grep -n treffen.
 
 ## Flow
 
-> Stand 2026-11-30 · Zeilen 17–18 geprüft gegen #6-Commit, Rest gegen bbe6866
+> Stand 2026-11-30 · geprüft gegen 18ae5ce (22:58, pma#483 W8)
 
 **Sequenz** (`src/index.ts:35 buildReport(usage)`)
 
@@ -30,14 +30,14 @@ Der Hauptflow liest die Claude-Code-OAuth-Credentials, fragt `GET /api/oauth/usa
 
 ## Schnittstellen
 
-> Stand 2026-11-30 · Zeilen 17–18 geprüft gegen #6-Commit, Rest gegen bbe6866
+> Stand 2026-11-30 · geprüft gegen 18ae5ce (22:58, pma#483 W8)
 
 - MCP stdio, Build `dist/` (gitignored, `npm run build`).
 - Webhook-Zustand `~/.cache/claude-usage-mcp/webhook-state.json` (`src/webhook.ts:33 STATE_FILE`).
 
 ## Standard: Deep Modules + Flow
 
-> Stand 2026-11-30 · Zeilen 17–18 geprüft gegen #6-Commit, Rest gegen bbe6866
+> Stand 2026-11-30 · geprüft gegen 18ae5ce (22:58, pma#483 W8)
 
 Kanon: `~/repos/speech-engine/ARCHITECTURE.md` § Standard (R1–R5).
 
