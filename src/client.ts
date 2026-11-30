@@ -10,12 +10,9 @@ import {
 } from "./types.js";
 
 const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
-const TOKEN_URL = "https://console.anthropic.com/v1/oauth/token";
 const OAUTH_BETA = "oauth-2025-04-20";
-// Claude Code's public OAuth client id. The token endpoint rejects a refresh
-// request that omits it with 400 "Invalid request format". This is the public
-// identifier of the Claude Code app, not a secret.
-const OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+const TOKEN_EXPIRED_MESSAGE =
+  "Claude Code OAuth token expired, waiting for Claude Code to refresh it. Usage not readable right now.";
 
 const log = (line: string) => console.error(`[client] ${line}`);
 
@@ -24,7 +21,6 @@ export class UsageUnavailableError extends Error {}
 export class ClaudeUsageClient {
   private readonly credentialsPath: string;
   private credentials: ClaudeCredentials | null = null;
-  private credentialsSource: "file" | "keychain" | null = null;
   private readonly httpState = { preferCurl: false };
 
   constructor() {
@@ -46,7 +42,6 @@ export class ClaudeUsageClient {
         return null;
       }
       this.credentials = parsed;
-      this.credentialsSource = "file";
       return parsed;
     } catch (e) {
       log(`credentials read failed: ${(e as Error).message}`);
@@ -65,7 +60,6 @@ export class ClaudeUsageClient {
       const parsed = JSON.parse(content) as ClaudeCredentials;
       if (!parsed?.claudeAiOauth?.accessToken) return null;
       this.credentials = parsed;
-      this.credentialsSource = "keychain";
       log("credentials loaded from macOS Keychain");
       return parsed;
     } catch (e) {
@@ -74,85 +68,23 @@ export class ClaudeUsageClient {
     }
   }
 
-  private saveCredentials(creds: ClaudeCredentials): void {
-    if (this.credentialsSource === "keychain" && process.platform === "darwin") {
-      try {
-        execFileSync(
-          "/usr/bin/security",
-          [
-            "add-generic-password",
-            "-a",
-            os.userInfo().username,
-            "-s",
-            "Claude Code-credentials",
-            "-w",
-            JSON.stringify(creds),
-            "-U",
-          ],
-          { stdio: ["ignore", "ignore", "pipe"] },
-        );
-        this.credentials = creds;
-        return;
-      } catch (e) {
-        log(`keychain write failed: ${(e as Error).message}`);
-      }
-    }
-    fs.writeFileSync(this.credentialsPath, JSON.stringify(creds), "utf-8");
-    this.credentials = creds;
-    this.credentialsSource = "file";
-  }
-
   private isExpired(creds: ClaudeCredentials): boolean {
     return Date.now() >= creds.claudeAiOauth.expiresAt - 60_000;
   }
 
-  private async refreshToken(creds: ClaudeCredentials): Promise<ClaudeCredentials> {
-    const r = await request(
-      TOKEN_URL,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          refresh_token: creds.claudeAiOauth.refreshToken,
-          grant_type: "refresh_token",
-          client_id: OAUTH_CLIENT_ID,
-        }),
-      },
-      this.httpState,
-    );
-    if (r.status !== 200) {
-      throw new Error(`token refresh failed: ${r.status}`);
-    }
-    const data = JSON.parse(r.body) as {
-      access_token: string;
-      expires_in: number;
-      refresh_token?: string;
-    };
-    const updated: ClaudeCredentials = {
-      ...creds,
-      claudeAiOauth: {
-        ...creds.claudeAiOauth,
-        accessToken: data.access_token,
-        // The token endpoint rotates the refresh_token on every use — keep the
-        // new one, or the next refresh fails with invalid_grant.
-        refreshToken: data.refresh_token ?? creds.claudeAiOauth.refreshToken,
-        expiresAt: Date.now() + data.expires_in * 1000,
-      },
-    };
-    this.saveCredentials(updated);
-    return updated;
-  }
-
   // Re-read on every call so switching Claude accounts is honoured without a
-  // restart. Claude Code usually rotates the on-disk token itself, so prefer a
-  // fresh read before attempting our own refresh.
+  // restart. This reader never refreshes or writes the shared OAuth token:
+  // Claude Code owns ~/.claude/.credentials.json, and the token endpoint
+  // rotates the refresh token on every use, so a second refresher burns the
+  // chain for every other Claude process (claude-usage-mcp#6).
   private async getValidCredentials(): Promise<ClaudeCredentials | null> {
-    let creds = this.loadCredentials() ?? this.credentials;
+    const creds = this.loadCredentials() ?? this.credentials;
     if (!creds) return null;
     if (this.isExpired(creds)) {
       const fresh = this.loadCredentials();
       if (fresh && !this.isExpired(fresh)) return fresh;
-      creds = await this.refreshToken(fresh ?? creds);
+      log(TOKEN_EXPIRED_MESSAGE);
+      throw new UsageUnavailableError(TOKEN_EXPIRED_MESSAGE);
     }
     return creds;
   }
@@ -189,9 +121,13 @@ export class ClaudeUsageClient {
     let res = await this.callUsageApi(creds.claudeAiOauth.accessToken);
 
     if (res.status === 401) {
-      // Force a refresh and retry once.
-      const refreshed = await this.refreshToken(creds);
-      res = await this.callUsageApi(refreshed.claudeAiOauth.accessToken);
+      // Claude Code may have rotated the token meanwhile: re-read once, never refresh.
+      const fresh = this.loadCredentials();
+      if (!fresh || fresh.claudeAiOauth.accessToken === creds.claudeAiOauth.accessToken) {
+        log(TOKEN_EXPIRED_MESSAGE);
+        throw new UsageUnavailableError(TOKEN_EXPIRED_MESSAGE);
+      }
+      res = await this.callUsageApi(fresh.claudeAiOauth.accessToken);
     }
 
     if (res.status === 429) {

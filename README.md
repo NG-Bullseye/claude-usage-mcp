@@ -9,8 +9,11 @@ Code's own `/usage` command.
 ## How it works
 
 1. Reads Claude Code's OAuth credentials from `~/.claude/.credentials.json`
-   (or the macOS Keychain item `Claude Code-credentials`), refreshing the
-   access token when needed.
+   (or the macOS Keychain item `Claude Code-credentials`). It never refreshes
+   or writes the token itself: Claude Code owns it and rotates the refresh
+   token on every use. An expired token is re-read once from disk; if it is
+   still expired, the call reports "token expired, waiting for Claude Code to
+   refresh it" until Claude Code has renewed it.
 2. Calls the undocumented usage endpoint
    `GET https://api.anthropic.com/api/oauth/usage` with
    `Authorization: Bearer <token>` and `anthropic-beta: oauth-2025-04-20`.
