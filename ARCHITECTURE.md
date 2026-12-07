@@ -45,7 +45,7 @@ Kanon: `~/repos/speech-engine/ARCHITECTURE.md` § Standard (R1–R5).
 <!-- services:begin -->
 ## Aktive Services
 
-> Stand 2026-12-07 21:38 · generiert von `~/repos/maintenance/bin/repo_inventory.py` (Skill `repo-inventar`), nicht von Hand editieren
+> Stand 2026-12-08 00:24 · generiert von `~/repos/maintenance/bin/repo_inventory.py` (Skill `repo-inventar`), nicht von Hand editieren
 
 | Art | Name | Wofür | Zustand | Zuletzt benutzt |
 |---|---|---|---|---|
