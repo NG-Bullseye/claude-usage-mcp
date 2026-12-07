@@ -26,7 +26,7 @@ Der Hauptflow liest die Claude-Code-OAuth-Credentials, fragt `GET /api/oauth/usa
 | Modul | Eingang | Ausgang | Bedingung | Stellschraube | Innenleben |
 |---|---|---|---|---|---|
 | Tool `get_velocity` | window | Forecast eines Fensters | — | — | `src/index.ts:60 "get_velocity"` |
-| CLI (`dist/cli.js`, Aufrufer `~/repos/voxterm/hostseitig/voxterm-verbrauch`) | — | Report-JSON auf stdout, Fehler `{"error"}` + Exit 1 | — | — | `src/cli.ts:16 async function main` |
+| CLI (`dist/cli.js`, Aufrufer `~/repos/voxterm/bin/voxterm-verbrauch`) | — | Report-JSON auf stdout, Fehler `{"error"}` + Exit 1 | — | — | `src/cli.ts:16 async function main` |
 
 ## Schnittstellen
 
