@@ -7,10 +7,18 @@ import { spawn } from "node:child_process";
 // Windows 10+ and every macOS / Linux. This mirrors the ClaudeCodeUsage
 // extension's transport strategy.
 
+export type Transport = "fetch" | "curl";
+
 export interface HttpResponse {
   status: number;
   body: string;
+  /** Seconds from the `retry-after` header (delta-seconds or HTTP-date); undefined if absent/invalid. */
+  retryAfter?: number;
+  transport: Transport;
 }
+
+/** Called once per HTTP attempt that produced a status (also the fetch 403 before the curl fallback). */
+export type AttemptHook = (status: number, transport: Transport) => void;
 
 export interface HttpOptions {
   method?: string;
@@ -20,6 +28,16 @@ export interface HttpOptions {
 
 const log = (line: string) => console.error(`[http] ${line}`);
 
+// RFC 9110 §10.2.3: delta-seconds or HTTP-date. Anything else -> undefined.
+export function parseRetryAfter(value: string | null | undefined, nowMs = Date.now()): number | undefined {
+  const v = value?.trim();
+  if (!v) return undefined;
+  if (/^\d+$/.test(v)) return parseInt(v, 10);
+  const at = Date.parse(v);
+  if (!Number.isFinite(at)) return undefined;
+  return Math.max(0, Math.ceil((at - nowMs) / 1000));
+}
+
 export async function requestViaFetch(url: string, opts: HttpOptions): Promise<HttpResponse> {
   const res = await fetch(url, {
     method: opts.method ?? "GET",
@@ -27,7 +45,12 @@ export async function requestViaFetch(url: string, opts: HttpOptions): Promise<H
     body: opts.body,
   });
   const body = await res.text();
-  return { status: res.status, body };
+  return {
+    status: res.status,
+    body,
+    retryAfter: parseRetryAfter(res.headers.get("retry-after")),
+    transport: "fetch",
+  };
 }
 
 // Build a curl config file (passed on stdin via `-K -`) so the bearer token is
@@ -53,8 +76,8 @@ export function requestViaCurl(url: string, opts: HttpOptions): Promise<HttpResp
   const config = curlConfig(url, opts);
   return new Promise((resolve, reject) => {
     // `-K -` reads the config (url, method, headers, data) from stdin.
-    // `-w "\n%{http_code}"` appends the status code as the last line.
-    const child = spawn("curl", ["-K", "-", "-w", "\n%{http_code}"], {
+    // `-w` appends "\n<retry-after header>\n<status code>" after the body.
+    const child = spawn("curl", ["-K", "-", "-w", "\n%header{retry-after}\n%{http_code}"], {
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "";
@@ -66,12 +89,14 @@ export function requestViaCurl(url: string, opts: HttpOptions): Promise<HttpResp
       const nl = out.lastIndexOf("\n");
       const codeStr = nl >= 0 ? out.slice(nl + 1).trim() : out.trim();
       const status = parseInt(codeStr, 10);
-      const body = nl >= 0 ? out.slice(0, nl) : "";
       if (!Number.isFinite(status)) {
         reject(new Error(`curl produced no status code${err ? `: ${err.trim()}` : ""}`));
         return;
       }
-      resolve({ status, body });
+      const nl2 = nl > 0 ? out.lastIndexOf("\n", nl - 1) : -1;
+      const retryAfter = parseRetryAfter(nl2 >= 0 ? out.slice(nl2 + 1, nl) : undefined);
+      const body = nl2 >= 0 ? out.slice(0, nl2) : "";
+      resolve({ status, body, retryAfter, transport: "curl" });
     });
     child.stdin.write(config);
     child.stdin.end();
@@ -84,11 +109,13 @@ export async function request(
   url: string,
   opts: HttpOptions,
   state: { preferCurl: boolean },
+  onAttempt?: AttemptHook,
 ): Promise<HttpResponse> {
   const forceCurl = process.env.CLAUDE_USAGE_FORCE_CURL === "1";
   if (!state.preferCurl && !forceCurl) {
     try {
       const r = await requestViaFetch(url, opts);
+      onAttempt?.(r.status, "fetch");
       if (r.status === 403 && r.body.includes("Request not allowed")) {
         log('fetch 403 "Request not allowed" -> falling back to curl');
         state.preferCurl = true;
@@ -100,5 +127,7 @@ export async function request(
       state.preferCurl = true;
     }
   }
-  return requestViaCurl(url, opts);
+  const r = await requestViaCurl(url, opts);
+  onAttempt?.(r.status, "curl");
+  return r;
 }

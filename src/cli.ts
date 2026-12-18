@@ -6,11 +6,13 @@
 // OAuth-fetch logic by hand). No server, no stdio transport — one-shot exit.
 //
 // Usage: node dist/cli.js
+//        node dist/cli.js --stats   -> {"lastHour":n,"maxWindow1h":n,"status429_24h":n} from upstream.log, no fetch
 // stdout (exit 0): UsageReport JSON (see forecast.ts)
 // stdout (exit 1): {"error": "<message>"} JSON — caller should treat as
 //   "unknown" rather than "quota exhausted" (e.g. not logged in, rate-limited).
 import { ClaudeUsageClient, UsageUnavailableError } from "./client.js";
 import { buildReport } from "./forecast.js";
+import { UsageCache } from "./usage-cache.js";
 import { maybeNotifyThreshold } from "./webhook.js";
 
 async function main() {
@@ -28,4 +30,8 @@ async function main() {
   }
 }
 
+if (process.argv.includes("--stats")) {
+  process.stdout.write(JSON.stringify(new UsageCache().stats()) + "\n");
+  process.exit(0);
+}
 main();
