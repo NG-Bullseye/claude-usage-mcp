@@ -49,7 +49,7 @@ Kanon: `~/repos/speech-engine/ARCHITECTURE.md` § Standard (R1–R5).
 <!-- services:begin -->
 ## Aktive Services
 
-> Stand 2026-12-15 00:13 · generiert von `~/repos/maintenance/bin/repo_inventory.py` (Skill `repo-inventar`), nicht von Hand editieren
+> Stand 2026-12-22 00:11 · generiert von `~/repos/maintenance/bin/repo_inventory.py` (Skill `repo-inventar`), nicht von Hand editieren
 
 | Art | Name | Wofür | Zustand | Zuletzt benutzt |
 |---|---|---|---|---|
