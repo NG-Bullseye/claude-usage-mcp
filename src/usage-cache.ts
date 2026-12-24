@@ -8,6 +8,8 @@ import type { Transport } from "./http.js";
 // Files (all under ~/.cache/claude-usage-mcp/):
 //   usage-cache.json  {fetchedAt (ms), body (raw upstream body), blockedUntil (ms), preferCurl}
 //   upstream.log      one line per HTTP attempt: `<ISO-8601 with offset> status=<n> transport=<fetch|curl> caller=<script>`
+//                     holds the last 24 h once it has grown past LOG_ARCHIVE_BYTES
+//   upstream-archive.log  every older or undated line of upstream.log; only appended to here
 //   usage.lock        O_EXCL lock; older than LOCK_STALE_MS counts as stale
 
 export const TTL_S = 330; // not 300: 300 s would allow 13 hits in a closed 1 h window, 330 s allows 11
@@ -15,9 +17,9 @@ export const MAX_STALE_S = 3600;
 export const DEFAULT_BLOCK_S = 900;
 
 const LOCK_STALE_MS = 30_000;
-const LOG_PRUNE_BYTES = 100_000;
+// Half of the 100_000 bytes at which processes still running the pre-#16 pruneLog drop lines from upstream.log.
+const LOG_ARCHIVE_BYTES = 50_000;
 const DAY_MS = 24 * 3600_000;
-const LOG_RETENTION_MS = 91 * DAY_MS;
 const HOUR_MS = 3600_000;
 
 export interface CacheState {
@@ -51,6 +53,7 @@ export class UsageCache {
   private readonly stateFile: string;
   private readonly lockFile: string;
   private readonly logFile: string;
+  private readonly archiveFile: string;
 
   constructor(
     private readonly dir = path.join(os.homedir(), ".cache", "claude-usage-mcp"),
@@ -59,6 +62,7 @@ export class UsageCache {
     this.stateFile = path.join(dir, "usage-cache.json");
     this.lockFile = path.join(dir, "usage.lock");
     this.logFile = path.join(dir, "upstream.log");
+    this.archiveFile = path.join(dir, "upstream-archive.log");
   }
 
   read(): CacheState | null {
@@ -114,9 +118,9 @@ export class UsageCache {
       fs.mkdirSync(this.dir, { recursive: true });
       const caller = path.basename(process.argv[1] ?? "unknown");
       fs.appendFileSync(this.logFile, `${isoWithOffset(this.now())} status=${status} transport=${transport} caller=${caller}\n`);
-      if (fs.statSync(this.logFile).size > LOG_PRUNE_BYTES) this.pruneLog();
+      if (fs.statSync(this.logFile).size > LOG_ARCHIVE_BYTES) this.archiveLog();
     } catch (e) {
-      console.error(`[usage-cache] failed to log attempt: ${(e as Error).message}`);
+      console.error(`[usage-cache] failed to log or archive attempt: ${(e as Error).message}`);
     }
   }
 
@@ -150,18 +154,35 @@ export class UsageCache {
     }
   }
 
-  // Retention 91 days; only dated lines older than that go. stats() filters its own 24 h window.
-  // Runs under the fetch lock, so no concurrent appender; tmp + rename so the log is never truncated in place.
-  private pruneLog(): void {
-    const cutoff = this.now() - LOG_RETENTION_MS;
-    const lines = this.readLog().filter((l) => l !== "");
-    const keep = lines.filter((l) => {
-      const m = LINE_RE.exec(l);
-      return !(m && Date.parse(m[1]) < cutoff);
-    });
-    if (keep.length === lines.length) return;
+  // A lock older than LOCK_STALE_MS can be taken over (a hung request), so ownership is checked, not assumed.
+  private ownsLock(): boolean {
+    try {
+      if (fs.readFileSync(this.lockFile, "utf8") !== String(process.pid)) return false;
+      const wallClock = new Date();
+      fs.utimesSync(this.lockFile, wallClock, wallClock); // not stale while the log is rewritten
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Moves everything but the last 24 h (what stats() reads) to the archive; nothing is deleted, the archive is
+  // rotated outside this repo. Only under the fetch lock, so no concurrent appender. Archive first, then
+  // tmp + rename: a failure in between duplicates lines, it never loses one.
+  private archiveLog(): void {
+    if (!this.ownsLock()) return;
+    const cutoff = this.now() - DAY_MS;
+    const keep: string[] = [];
+    const move: string[] = [];
+    for (const line of this.readLog()) {
+      if (line === "") continue;
+      const m = LINE_RE.exec(line);
+      (m && Date.parse(m[1]) >= cutoff ? keep : move).push(`${line}\n`);
+    }
+    if (move.length === 0) return;
+    fs.appendFileSync(this.archiveFile, move.join(""));
     const tmp = `${this.logFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, keep.map((l) => `${l}\n`).join(""));
+    fs.writeFileSync(tmp, keep.join(""));
     fs.renameSync(tmp, this.logFile);
   }
 }

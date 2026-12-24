@@ -112,24 +112,77 @@ test("(vi) non-JSON 200 never overwrites the last good value", async () => {
   assert.equal(JSON.parse(fs.readFileSync(path.join(s.dir, "usage-cache.json"), "utf8")).body, BODY);
 });
 
-// NG-Bullseye/maintenance#16: the request log is kept for 91 days, never cut to 24 h.
-test("(vii) prune keeps 91 days, stats still counts 24 h only", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-retention-"));
+// NG-Bullseye/maintenance#16: no log line is ever dropped, and upstream.log stays below the 100_000 bytes
+// at which processes still running the old pruneLog would cut it.
+const DAY = 24 * 3600_000;
+const logLine = (msAgo, status = 200) => `${new Date(T0 - msAgo).toISOString()} status=${status} transport=curl caller=cli.js`;
+const recentLines = () => Array.from({ length: 1000 }, (_, i) => logLine(3600_000 + i * 1000)); // < 24 h, > 50 KB
+const linesOf = (file) => fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+
+function logSetup(initial) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-archive-"));
   const file = path.join(dir, "upstream.log");
-  const daysAgo = (d) => new Date(T0 - d * 24 * 3600_000).toISOString();
-  const recent = `${daysAgo(30)} status=429 transport=curl caller=cli.js`;
-  const expired = `${daysAgo(100)} status=200 transport=curl caller=cli.js`;
-  const foreign = `note ${"x".repeat(100_000)}`; // not LINE_RE; also pushes the file over the prune size
-  fs.writeFileSync(file, `${expired}\n${foreign}\n${recent}\n`);
-  const cache = new UsageCache(dir, () => T0);
-  cache.logAttempt(200, "fetch");
-  const lines = fs.readFileSync(file, "utf8").split("\n");
-  assert.ok(lines.includes(recent), "30-day-old line stays");
-  assert.ok(lines.includes(foreign), "unparsed line stays");
-  assert.ok(!lines.includes(expired), "100-day-old line goes");
-  assert.deepEqual(cache.stats(), { lastHour: 1, maxWindow1h: 1, status429_24h: 0 });
-  assert.deepEqual(fs.readdirSync(dir), ["upstream.log"], "no temp file left");
-  const inode = fs.statSync(file).ino;
-  cache.logAttempt(200, "fetch");
-  assert.equal(fs.statSync(file).ino, inode, "nothing expired -> no rewrite");
+  const archive = path.join(dir, "upstream-archive.log");
+  if (initial) fs.writeFileSync(file, initial.map((l) => `${l}\n`).join(""));
+  const clock = { t: T0 };
+  return { dir, file, archive, clock, cache: new UsageCache(dir, () => clock.t) };
+}
+
+test("(vii) lines older than 24 h and undated lines move to the archive, none lost or doubled", () => {
+  const old = logLine(30 * DAY, 429);
+  const undated = "note without a timestamp";
+  const recent = recentLines();
+  const s = logSetup([old, undated, ...recent]);
+  const release = s.cache.tryLock();
+  s.cache.logAttempt(200, "fetch");
+  assert.deepEqual(linesOf(s.archive), [old, undated]);
+  const kept = linesOf(s.file);
+  assert.deepEqual(kept.slice(0, -1), recent, "only the new line was added to the last 24 h");
+  assert.match(kept.at(-1), /status=200 transport=fetch/);
+  assert.deepEqual(s.cache.stats(), { lastHour: 2, maxWindow1h: 1000, status429_24h: 0 });
+  const inode = fs.statSync(s.file).ino;
+  s.cache.logAttempt(200, "fetch");
+  assert.equal(fs.statSync(s.file).ino, inode, "over the size but nothing older than 24 h -> no rewrite");
+  release();
+  assert.deepEqual(fs.readdirSync(s.dir).sort(), ["upstream-archive.log", "upstream.log"], "no temp file left");
+});
+
+test("(viii) archive not writable -> upstream.log is not rewritten", () => {
+  const s = logSetup([logLine(100 * DAY), `note ${"x".repeat(100_000)}`]);
+  fs.mkdirSync(s.archive); // a directory: append fails
+  const before = fs.readFileSync(s.file, "utf8");
+  const release = s.cache.tryLock();
+  s.cache.logAttempt(200, "fetch");
+  release();
+  const after = fs.readFileSync(s.file, "utf8");
+  assert.ok(after.startsWith(before), "old content untouched");
+  assert.equal(after.slice(before.length).trim().split("\n").length, 1, "new line still logged");
+  assert.deepEqual(fs.readdirSync(s.dir).sort(), ["upstream-archive.log", "upstream.log"], "no temp file left");
+});
+
+test("(ix) 12 KB per day for 30 days: upstream.log stays below 100_000 bytes, every line survives", () => {
+  const s = logSetup();
+  const release = s.cache.tryLock();
+  const perDay = 150; // ~80 bytes per line
+  let max = 0;
+  for (let i = 0; i < 30 * perDay; i++) {
+    s.clock.t = T0 + i * (DAY / perDay);
+    s.cache.logAttempt(200, "curl");
+    max = Math.max(max, fs.statSync(s.file).size);
+  }
+  release();
+  assert.ok(max < 100_000, `max size ${max}`);
+  const all = [...linesOf(s.archive), ...linesOf(s.file)];
+  assert.equal(all.length, 30 * perDay);
+  assert.equal(new Set(all).size, 30 * perDay, "no line twice");
+});
+
+test("(x) lock taken over by another process -> append only, no rewrite", () => {
+  const old = logLine(30 * DAY);
+  const s = logSetup([old, ...recentLines()]);
+  fs.writeFileSync(path.join(s.dir, "usage.lock"), "1");
+  s.cache.logAttempt(200, "fetch");
+  assert.ok(!fs.existsSync(s.archive));
+  assert.equal(linesOf(s.file)[0], old);
+  assert.equal(linesOf(s.file).length, 1002);
 });

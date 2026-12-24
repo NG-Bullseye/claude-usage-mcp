@@ -16,7 +16,7 @@ Der Hauptflow liest die Claude-Code-OAuth-Credentials, fragt `GET /api/oauth/usa
 |---|---|---|---|---|---|---|
 | 1 | Credentials | `~/.claude/.credentials.json` / Keychain | gültiges Token | kein eigener Refresh, schreibt nie: abgelaufen → einmal neu lesen, sonst `UsageUnavailableError` (#6) | — | `src/client.ts:110 private async getValidCredentials` |
 | 2 | Usage-Abruf | Token | `five_hour`, `seven_day`, `seven_day_opus` | (a) `now − fetchedAt < TTL_S` (330 s) → Cache-Body; (b) `now < blockedUntil` → letzter guter Body (≤ `MAX_STALE_S` 3600 s) sonst `UsageUnavailableError`; (c) Lock `usage.lock` belegt → letzter guter Body, sonst ≤ 15 s warten (250 ms); (d) unter Lock Cache erneut lesen, dann Abruf; 200 → Cache schreiben; 429 → `blockedUntil = now + max(retry-after ?? DEFAULT_BLOCK_S 900, TTL_S)`, anderer Status → `now + TTL_S`, jeweils letzter guter Body oder Fehler | `USAGE_URL`, `TTL_S`/`MAX_STALE_S`/`DEFAULT_BLOCK_S` (`src/usage-cache.ts:13`) | `src/client.ts:171 async fetchUsage`, `src/client.ts:198 private async fetchUpstream` |
-| 2a | Usage-Cache | Zustand | `usage-cache.json`, `upstream.log`, Lock | Datei-Cache in `~/.cache/claude-usage-mcp/`, tmp+rename, Lock `wx` (älter 30 s = stale); `stats()` für `node dist/cli.js --stats` | Konstruktor `(dir, now)` | `src/usage-cache.ts:49 export class UsageCache` |
+| 2a | Usage-Cache | Zustand | `usage-cache.json`, `upstream.log`, `upstream-archive.log`, Lock | Datei-Cache in `~/.cache/claude-usage-mcp/`, tmp+rename, Lock `wx` (älter 30 s = stale); `stats()` für `node dist/cli.js --stats` | Konstruktor `(dir, now)` | `src/usage-cache.ts:52 export class UsageCache` |
 | 3 | HTTP | URL + Header | Response | fetch 403 → curl; `retry-after` (Sekunden oder HTTP-Date, `src/http.ts:32 parseRetryAfter`) und `transport` in `HttpResponse`; `onAttempt` je HTTP-Versuch → `upstream.log` | `CLAUDE_USAGE_FORCE_CURL`; `preferCurl` kommt aus `usage-cache.json` | `src/http.ts:108 export async function request` |
 | 4 | Forecast | Fenster | utilization, forecast, exhaustAt, velocity | Rate-Boden 3 min (`MIN_ELAPSED_MINUTES`) | `VELOCITY_CAP` (120) | `src/forecast.ts:54 export function computeForecast` |
 | 5 | Report | Usage | alle Fenster + `modelLimits` (modellgebundene Limits) | — | — | `src/forecast.ts:175 export function buildReport` |
@@ -28,7 +28,7 @@ Der Hauptflow liest die Claude-Code-OAuth-Credentials, fragt `GET /api/oauth/usa
 |---|---|---|---|---|---|
 | Tool `get_velocity` | window | Forecast eines Fensters | — | — | `src/index.ts:60 "get_velocity"` |
 | CLI (`dist/cli.js`, Aufrufer `~/repos/voxterm/bin/voxterm-verbrauch`) | — | Report-JSON auf stdout, Fehler `{"error"}` + Exit 1 | — | — | `src/cli.ts:18 async function main` |
-| CLI `--stats` | — | `{"lastHour":n,"maxWindow1h":n,"status429_24h":n}`, Exit 0, kein Abruf | — | — | `src/cli.ts:33 --stats`, `src/usage-cache.ts:122 stats` |
+| CLI `--stats` | — | `{"lastHour":n,"maxWindow1h":n,"status429_24h":n}`, Exit 0, kein Abruf | — | — | `src/cli.ts:33 --stats`, `src/usage-cache.ts:127 stats` |
 
 ## Schnittstellen
 
@@ -36,8 +36,8 @@ Der Hauptflow liest die Claude-Code-OAuth-Credentials, fragt `GET /api/oauth/usa
 
 - MCP stdio, Build `dist/` (gitignored, `npm run build`).
 - Webhook-Zustand `~/.cache/claude-usage-mcp/webhook-state.json` (`src/webhook.ts:33 STATE_FILE`).
-- Usage-Cache `~/.cache/claude-usage-mcp/usage-cache.json` (`src/usage-cache.ts:49 UsageCache`), Vertrag für Leser (z. B. cortex): `{"fetchedAt": <ms epoch des letzten guten Abrufs, 0 = keiner>, "body": "<roher Upstream-Body von /api/oauth/usage, \"\" = kein guter Wert>", "blockedUntil": <ms epoch, 0 = nicht gesperrt>, "preferCurl": <bool>}`. Frisch = `now − fetchedAt < 330 s`; gesperrt = `now < blockedUntil`.
-- Upstream-Log `~/.cache/claude-usage-mcp/upstream.log`, eine Zeile je HTTP-Versuch (auch fetch→403 vor curl): `<ISO-8601 mit Offset> status=<n> transport=<fetch|curl> caller=<basename(argv[1])>`, z. B. `2026-12-18T11:35:12+01:00 status=429 transport=curl caller=cli.js`; Aufbewahrung 91 Tage (`LOG_RETENTION_MS`): ab 100 KB fallen nur datierte Zeilen, die älter sind (tmp + rename); `stats` filtert seine 24 h selbst. Lock `usage.lock` im selben Ordner.
+- Usage-Cache `~/.cache/claude-usage-mcp/usage-cache.json` (`src/usage-cache.ts:52 UsageCache`), Vertrag für Leser (z. B. cortex): `{"fetchedAt": <ms epoch des letzten guten Abrufs, 0 = keiner>, "body": "<roher Upstream-Body von /api/oauth/usage, \"\" = kein guter Wert>", "blockedUntil": <ms epoch, 0 = nicht gesperrt>, "preferCurl": <bool>}`. Frisch = `now − fetchedAt < 330 s`; gesperrt = `now < blockedUntil`.
+- Upstream-Log `~/.cache/claude-usage-mcp/upstream.log`, eine Zeile je HTTP-Versuch (auch fetch→403 vor curl): `<ISO-8601 mit Offset> status=<n> transport=<fetch|curl> caller=<basename(argv[1])>`, z. B. `2026-12-18T11:35:12+01:00 status=429 transport=curl caller=cli.js`; keine Zeile wird gelöscht (maintenance#16): ab 50 KB (`LOG_ARCHIVE_BYTES`) wandern undatierte und über 24 h alte Zeilen nach `upstream-archive.log` (erst anhängen, dann `upstream.log` per tmp + rename; nur wenn `usage.lock` die eigene PID trägt). So bleibt die Datei unter den 100 KB, ab denen Prozesse mit dem alten `pruneLog` kürzen. Die Rotation des Archivs liegt außerhalb dieses Repos; `stats` liest nur `upstream.log`. Lock `usage.lock` im selben Ordner.
 
 ## Standard: Deep Modules + Flow
 
