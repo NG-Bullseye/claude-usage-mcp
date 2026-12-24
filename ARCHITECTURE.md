@@ -8,14 +8,14 @@ Der Hauptflow liest die Claude-Code-OAuth-Credentials, fragt `GET /api/oauth/usa
 
 ## Flow
 
-> Stand 2026-12-18 · geprüft gegen 3ed6bee + claude-usage-mcp#7 (Worktree batch/261218-1135)
+> Stand 2026-12-24 · Zeilen zu Usage-Cache und Upstream-Log geprüft gegen b36eadf (maintenance#16), übrige gegen 3ed6bee + claude-usage-mcp#7
 
 **Sequenz** (`src/index.ts:35 buildReport(usage)`)
 
 | # | Modul | Eingang | Ausgang | Bedingung | Stellschraube | Innenleben |
 |---|---|---|---|---|---|---|
 | 1 | Credentials | `~/.claude/.credentials.json` / Keychain | gültiges Token | kein eigener Refresh, schreibt nie: abgelaufen → einmal neu lesen, sonst `UsageUnavailableError` (#6) | — | `src/client.ts:110 private async getValidCredentials` |
-| 2 | Usage-Abruf | Token | `five_hour`, `seven_day`, `seven_day_opus` | (a) `now − fetchedAt < TTL_S` (330 s) → Cache-Body; (b) `now < blockedUntil` → letzter guter Body (≤ `MAX_STALE_S` 3600 s) sonst `UsageUnavailableError`; (c) Lock `usage.lock` belegt → letzter guter Body, sonst ≤ 15 s warten (250 ms); (d) unter Lock Cache erneut lesen, dann Abruf; 200 → Cache schreiben; 429 → `blockedUntil = now + max(retry-after ?? DEFAULT_BLOCK_S 900, TTL_S)`, anderer Status → `now + TTL_S`, jeweils letzter guter Body oder Fehler | `USAGE_URL`, `TTL_S`/`MAX_STALE_S`/`DEFAULT_BLOCK_S` (`src/usage-cache.ts:13`) | `src/client.ts:171 async fetchUsage`, `src/client.ts:198 private async fetchUpstream` |
+| 2 | Usage-Abruf | Token | `five_hour`, `seven_day`, `seven_day_opus` | (a) `now − fetchedAt < TTL_S` (330 s) → Cache-Body; (b) `now < blockedUntil` → letzter guter Body (≤ `MAX_STALE_S` 3600 s) sonst `UsageUnavailableError`; (c) Lock `usage.lock` belegt → letzter guter Body, sonst ≤ 15 s warten (250 ms); (d) unter Lock Cache erneut lesen, dann Abruf; 200 → Cache schreiben; 429 → `blockedUntil = now + max(retry-after ?? DEFAULT_BLOCK_S 900, TTL_S)`, anderer Status → `now + TTL_S`, jeweils letzter guter Body oder Fehler | `USAGE_URL`, `TTL_S`/`MAX_STALE_S`/`DEFAULT_BLOCK_S` (`src/usage-cache.ts:15`) | `src/client.ts:171 async fetchUsage`, `src/client.ts:198 private async fetchUpstream` |
 | 2a | Usage-Cache | Zustand | `usage-cache.json`, `upstream.log`, `upstream-archive.log`, Lock | Datei-Cache in `~/.cache/claude-usage-mcp/`, tmp+rename, Lock `wx` (älter 30 s = stale); `stats()` für `node dist/cli.js --stats` | Konstruktor `(dir, now)` | `src/usage-cache.ts:52 export class UsageCache` |
 | 3 | HTTP | URL + Header | Response | fetch 403 → curl; `retry-after` (Sekunden oder HTTP-Date, `src/http.ts:32 parseRetryAfter`) und `transport` in `HttpResponse`; `onAttempt` je HTTP-Versuch → `upstream.log` | `CLAUDE_USAGE_FORCE_CURL`; `preferCurl` kommt aus `usage-cache.json` | `src/http.ts:108 export async function request` |
 | 4 | Forecast | Fenster | utilization, forecast, exhaustAt, velocity | Rate-Boden 3 min (`MIN_ELAPSED_MINUTES`) | `VELOCITY_CAP` (120) | `src/forecast.ts:54 export function computeForecast` |
@@ -32,7 +32,7 @@ Der Hauptflow liest die Claude-Code-OAuth-Credentials, fragt `GET /api/oauth/usa
 
 ## Schnittstellen
 
-> Stand 2026-12-18 · geprüft gegen 3ed6bee + claude-usage-mcp#7 (Worktree batch/261218-1135)
+> Stand 2026-12-24 · Zeilen zu Usage-Cache und Upstream-Log geprüft gegen b36eadf (maintenance#16), übrige gegen 3ed6bee + claude-usage-mcp#7
 
 - MCP stdio, Build `dist/` (gitignored, `npm run build`).
 - Webhook-Zustand `~/.cache/claude-usage-mcp/webhook-state.json` (`src/webhook.ts:33 STATE_FILE`).
