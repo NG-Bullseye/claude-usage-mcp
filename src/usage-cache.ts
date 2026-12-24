@@ -17,6 +17,7 @@ export const DEFAULT_BLOCK_S = 900;
 const LOCK_STALE_MS = 30_000;
 const LOG_PRUNE_BYTES = 100_000;
 const DAY_MS = 24 * 3600_000;
+const LOG_RETENTION_MS = 91 * DAY_MS;
 const HOUR_MS = 3600_000;
 
 export interface CacheState {
@@ -149,13 +150,18 @@ export class UsageCache {
     }
   }
 
-  // Keep only the 24 h that stats() reads; runs under the fetch lock, so no concurrent appender.
+  // Retention 91 days; only dated lines older than that go. stats() filters its own 24 h window.
+  // Runs under the fetch lock, so no concurrent appender; tmp + rename so the log is never truncated in place.
   private pruneLog(): void {
-    const cutoff = this.now() - DAY_MS;
-    const keep = this.readLog().filter((l) => {
+    const cutoff = this.now() - LOG_RETENTION_MS;
+    const lines = this.readLog().filter((l) => l !== "");
+    const keep = lines.filter((l) => {
       const m = LINE_RE.exec(l);
-      return m !== null && Date.parse(m[1]) >= cutoff;
+      return !(m && Date.parse(m[1]) < cutoff);
     });
-    fs.writeFileSync(this.logFile, keep.length ? keep.join("\n") + "\n" : "");
+    if (keep.length === lines.length) return;
+    const tmp = `${this.logFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, keep.map((l) => `${l}\n`).join(""));
+    fs.renameSync(tmp, this.logFile);
   }
 }

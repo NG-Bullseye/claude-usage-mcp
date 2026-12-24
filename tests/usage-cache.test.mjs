@@ -111,3 +111,25 @@ test("(vi) non-JSON 200 never overwrites the last good value", async () => {
   assert.equal(stale.five_hour.utilization, 12);
   assert.equal(JSON.parse(fs.readFileSync(path.join(s.dir, "usage-cache.json"), "utf8")).body, BODY);
 });
+
+// NG-Bullseye/maintenance#16: the request log is kept for 91 days, never cut to 24 h.
+test("(vii) prune keeps 91 days, stats still counts 24 h only", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-retention-"));
+  const file = path.join(dir, "upstream.log");
+  const daysAgo = (d) => new Date(T0 - d * 24 * 3600_000).toISOString();
+  const recent = `${daysAgo(30)} status=429 transport=curl caller=cli.js`;
+  const expired = `${daysAgo(100)} status=200 transport=curl caller=cli.js`;
+  const foreign = `note ${"x".repeat(100_000)}`; // not LINE_RE; also pushes the file over the prune size
+  fs.writeFileSync(file, `${expired}\n${foreign}\n${recent}\n`);
+  const cache = new UsageCache(dir, () => T0);
+  cache.logAttempt(200, "fetch");
+  const lines = fs.readFileSync(file, "utf8").split("\n");
+  assert.ok(lines.includes(recent), "30-day-old line stays");
+  assert.ok(lines.includes(foreign), "unparsed line stays");
+  assert.ok(!lines.includes(expired), "100-day-old line goes");
+  assert.deepEqual(cache.stats(), { lastHour: 1, maxWindow1h: 1, status429_24h: 0 });
+  assert.deepEqual(fs.readdirSync(dir), ["upstream.log"], "no temp file left");
+  const inode = fs.statSync(file).ino;
+  cache.logAttempt(200, "fetch");
+  assert.equal(fs.statSync(file).ino, inode, "nothing expired -> no rewrite");
+});

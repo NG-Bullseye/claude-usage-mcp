@@ -37,7 +37,7 @@ Der Hauptflow liest die Claude-Code-OAuth-Credentials, fragt `GET /api/oauth/usa
 - MCP stdio, Build `dist/` (gitignored, `npm run build`).
 - Webhook-Zustand `~/.cache/claude-usage-mcp/webhook-state.json` (`src/webhook.ts:33 STATE_FILE`).
 - Usage-Cache `~/.cache/claude-usage-mcp/usage-cache.json` (`src/usage-cache.ts:49 UsageCache`), Vertrag für Leser (z. B. cortex): `{"fetchedAt": <ms epoch des letzten guten Abrufs, 0 = keiner>, "body": "<roher Upstream-Body von /api/oauth/usage, \"\" = kein guter Wert>", "blockedUntil": <ms epoch, 0 = nicht gesperrt>, "preferCurl": <bool>}`. Frisch = `now − fetchedAt < 330 s`; gesperrt = `now < blockedUntil`.
-- Upstream-Log `~/.cache/claude-usage-mcp/upstream.log`, eine Zeile je HTTP-Versuch (auch fetch→403 vor curl): `<ISO-8601 mit Offset> status=<n> transport=<fetch|curl> caller=<basename(argv[1])>`, z. B. `2026-12-18T11:35:12+01:00 status=429 transport=curl caller=cli.js`; Kürzung auf die letzten 24 h ab 100 KB. Lock `usage.lock` im selben Ordner.
+- Upstream-Log `~/.cache/claude-usage-mcp/upstream.log`, eine Zeile je HTTP-Versuch (auch fetch→403 vor curl): `<ISO-8601 mit Offset> status=<n> transport=<fetch|curl> caller=<basename(argv[1])>`, z. B. `2026-12-18T11:35:12+01:00 status=429 transport=curl caller=cli.js`; Aufbewahrung 91 Tage (`LOG_RETENTION_MS`): ab 100 KB fallen nur datierte Zeilen, die älter sind (tmp + rename); `stats` filtert seine 24 h selbst. Lock `usage.lock` im selben Ordner.
 
 ## Standard: Deep Modules + Flow
 
