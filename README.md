@@ -76,6 +76,7 @@ npm run build
 ```
 
 Command line: `claude-usage` (the `bin` entry for `dist/cli.js`, e.g. after `npm link`) prints one JSON report, `{fetchedAt, windows: {"5h" | "weekly" | "weekly_opus": {window, utilization, resetsAt, windowHours, elapsedHours, remainingHours, ratePerHour, projectedEndUtilization, willExhaust, exhaustAt, hoursToExhaust, velocityRecommendation, recommendation}}, modelLimits: [{model, kind, utilization, resetsAt, isActive}]}`, or `{error}` with exit code 1; a window the plan does not report is absent.
+`claude-usage --raw` prints the response of the usage endpoint unmapped, one JSON line, for windows the report does not carry (e.g. per-model entries in `limits`); it uses the same cache, fires no webhook, and fails with `{error}` and exit code 1 like the report.
 
 ## Register with an MCP client
 

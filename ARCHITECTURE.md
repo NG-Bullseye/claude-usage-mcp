@@ -27,15 +27,16 @@ Der Hauptflow liest die Claude-Code-OAuth-Credentials, fragt `GET /api/oauth/usa
 | Modul | Eingang | Ausgang | Bedingung | Stellschraube | Innenleben |
 |---|---|---|---|---|---|
 | Tool `get_velocity` | window | Forecast eines Fensters | — | — | `src/index.ts:60 "get_velocity"` |
-| CLI (`dist/cli.js`, Aufrufer `~/repos/voxterm/bin/voxterm-verbrauch`) | — | Report-JSON auf stdout, Fehler `{"error"}` + Exit 1 | — | — | `src/cli.ts:18 async function main` |
-| CLI `--stats` | — | `{"lastHour":n,"maxWindow1h":n,"status429_24h":n}`, Exit 0, kein Abruf | — | — | `src/cli.ts:33 --stats`, `src/usage-cache.ts:127 stats` |
+| CLI (`dist/cli.js`, Aufrufer `~/repos/voxterm/bin/voxterm-verbrauch`) | — | Report-JSON auf stdout, Fehler `{"error"}` + Exit 1 | — | — | `src/cli.ts:19 async function main` |
+| CLI `--raw` | — | unveränderte Endpoint-Antwort (alle Fenster) als eine JSON-Zeile, Fehler `{"error"}` + Exit 1; gleicher Cache, kein Webhook | — | — | `src/cli.ts:19 async function main` |
+| CLI `--stats` | — | `{"lastHour":n,"maxWindow1h":n,"status429_24h":n}`, Exit 0, kein Abruf | — | — | `src/cli.ts:38 --stats`, `src/usage-cache.ts:127 stats` |
 
 ## Schnittstellen
 
 > Stand 2026-12-24 · Zeilen zu Usage-Cache und Upstream-Log geprüft gegen b36eadf (maintenance#16), übrige gegen 3ed6bee + claude-usage-mcp#7
 
 - MCP stdio, Build `dist/` (gitignored, `npm run build`).
-- Kommando `claude-usage` (`package.json` `bin` auf `dist/cli.js`; Stand 2026-12-26): Report-JSON wie in § Flow, Felder in `README.md`. `npm run build` setzt das Ausführungsrecht; Vertragstest `tests/build-executable.test.mjs`.
+- Kommando `claude-usage` (`package.json` `bin` auf `dist/cli.js`; Stand 2026-12-26): Report-JSON wie in § Flow, Felder in `README.md`. `npm run build` setzt das Ausführungsrecht; Vertragstest `tests/build-executable.test.mjs`. `claude-usage --raw` liefert die unveränderte Antwort von `fetchUsage()` (Fehler `{"error"}`, rc 1); Vertragstest `tests/cli-raw.test.mjs`.
 - Webhook-Zustand `~/.cache/claude-usage-mcp/webhook-state.json` (`src/webhook.ts:33 STATE_FILE`).
 - Usage-Cache `~/.cache/claude-usage-mcp/usage-cache.json` (`src/usage-cache.ts:52 UsageCache`), Vertrag für Leser (z. B. cortex): `{"fetchedAt": <ms epoch des letzten guten Abrufs, 0 = keiner>, "body": "<roher Upstream-Body von /api/oauth/usage, \"\" = kein guter Wert>", "blockedUntil": <ms epoch, 0 = nicht gesperrt>, "preferCurl": <bool>}`. Frisch = `now − fetchedAt < 330 s`; gesperrt = `now < blockedUntil`.
 - Upstream-Log `~/.cache/claude-usage-mcp/upstream.log`, eine Zeile je HTTP-Versuch (auch fetch→403 vor curl): `<ISO-8601 mit Offset> status=<n> transport=<fetch|curl> caller=<basename(argv[1])>`, z. B. `2026-12-18T11:35:12+01:00 status=429 transport=curl caller=cli.js`; keine Zeile wird gelöscht (maintenance#16): ab 50 KB (`LOG_ARCHIVE_BYTES`) wandern undatierte und über 24 h alte Zeilen nach `upstream-archive.log` (erst anhängen, dann `upstream.log` per tmp + rename; nur wenn `usage.lock` die eigene PID trägt). So bleibt die Datei unter den 100 KB, ab denen Prozesse mit dem alten `pruneLog` kürzen. Die Rotation des Archivs liegt außerhalb dieses Repos; `stats` liest nur `upstream.log`. Lock `usage.lock` im selben Ordner.

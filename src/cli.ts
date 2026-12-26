@@ -6,6 +6,7 @@
 // OAuth-fetch logic by hand). No server, no stdio transport — one-shot exit.
 //
 // Usage: node dist/cli.js
+//        node dist/cli.js --raw     -> the unmapped endpoint response (every window as sent), same cache; no webhook
 //        node dist/cli.js --stats   -> {"lastHour":n,"maxWindow1h":n,"status429_24h":n} from upstream.log, no fetch
 // stdout (exit 0): UsageReport JSON (see forecast.ts)
 // stdout (exit 1): {"error": "<message>"} JSON — caller should treat as
@@ -19,6 +20,10 @@ async function main() {
   const client = new ClaudeUsageClient();
   try {
     const usage = await client.fetchUsage();
+    if (process.argv.includes("--raw")) {
+      process.stdout.write(JSON.stringify(usage) + "\n");
+      process.exit(0);
+    }
     const report = buildReport(usage);
     await maybeNotifyThreshold(report);
     process.stdout.write(JSON.stringify(report) + "\n");
